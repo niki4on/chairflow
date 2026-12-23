@@ -1,0 +1,42 @@
+[
+ {
+  "chat": "A",
+  "user": "Hi! What do you offer and how much is it?",
+  "bot": "Hi! Here's what we offer:\n\n- **Haircut** — €25 (30 min)\n- **Beard trim** — €15 (30 min)\n- **Haircut + beard** — €35 (60 min)\n\nWould you like to book one of these?",
+  "notify": []
+ },
+ {
+  "chat": "A",
+  "user": "Haircut tomorrow afternoon, around 14:00. I'm Tom.",
+  "bot": "Great, Tom! Here's your booking summary:\n\n**Haircut** — Wednesday, 23 December 2026 at **14:00** — €25 — Tom\n\nShall I book this for you? Please reply **yes** to confirm.",
+  "notify": []
+ },
+ {
+  "chat": "A",
+  "user": "yes",
+  "bot": "Booked! ✅\n\n**Haircut** — Wednesday, 23 December 2026 at **14:00** — €25 — Tom\n\nSee you tomorrow!",
+  "notify": [
+   "New booking #1: Tom - Haircut at 2026-12-23T14:00:00 (chat A)"
+  ]
+ },
+ {
+  "chat": "B",
+  "user": "Hoi, kan ik morgen om 14:00 een knipbeurt boeken? Ik ben Anna.",
+  "bot": "Hoi Anna! 14:00 is helaas niet vrij morgen (woensdag 23 december). Wel beschikbaar: 13:30 of 14:30.\n\nKnipbeurt (Haircut): 30 minuten, €25.\n\nWil je 13:30 of 14:30?",
+  "notify": []
+ },
+ {
+  "chat": "B",
+  "user": "14:30 is goed",
+  "bot": "Samenvatting: Knipbeurt (Haircut), woensdag 23 december 2026 om 14:30, €25, op naam van Anna.\n\nKlopt dit? Reply \"ja\" om te bevestigen.",
+  "notify": []
+ },
+ {
+  "chat": "B",
+  "user": "ja",
+  "bot": "Gelukt, Anna! 🎉\n\nJe afspraak:\n- **Knipbeurt (Haircut)**\n- **Woensdag 23 december 2026 om 14:30**\n- **€25**\n\nTot morgen!",
+  "notify": [
+   "New booking #2: Anna - Haircut at 2026-12-23T14:30:00 (chat B)"
+  ]
+ }
+]

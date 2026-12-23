@@ -120,3 +120,60 @@ def test_local_now_uses_business_timezone_and_llm_errors_are_handled():
         def chat(self, *a, **k):
             raise RuntimeError("down")
     assert "try again" in Agent(Boom(), Calendar(B), B, now_fn=lambda: NOW).reply(1, "hi")
+
+
+class StubComposio:
+    """Stands in for composio.Composio().tools: records calls, can fail."""
+    def __init__(self, fail=False, result=None):
+        self.calls, self.fail, self.result = [], fail, result
+        self.tools = self
+
+    def execute(self, slug, arguments, **kw):
+        if self.fail:
+            raise ConnectionError("down")
+        self.calls.append((slug, arguments, kw))
+        return self.result if self.result is not None else {"successful": True, "data": {}}
+
+
+def _book_with_sink(sink, notes):
+    cal = Calendar(B)
+    llm = FakeLLM(
+        {"role": "assistant", "content": "Haircut tomorrow 14:00 for Tom, EUR 25. Reply yes."},
+        call(1, "book_appointment", start="2026-12-23T14:00", service="Haircut", customer_name="Tom"),
+        {"role": "assistant", "content": "Booked."},
+    )
+    ag = Agent(llm, cal, B, notify=notes.append, now_fn=lambda: NOW, calendar_sink=sink)
+    ag.reply("c", "haircut tomorrow 14:00, Tom")
+    ag.reply("c", "yes")
+    return cal
+
+
+def test_confirmed_booking_is_copied_to_owner_calendar_via_composio():
+    from chairflow.calendar_sync import ComposioSink
+    stub, notes = StubComposio(), []
+    cal = _book_with_sink(ComposioSink(client=stub, user_id="owner-1", connected_account_id="ca_1"), notes)
+    assert "14:00" not in cal.free_slots(datetime(2026, 12, 23).date(), "Haircut", NOW)
+    (slug, args, kw), = stub.calls
+    assert slug == "GOOGLECALENDAR_CREATE_EVENT"
+    assert args["start_datetime"] == "2026-12-23T14:00:00" and args["timezone"] == "Europe/Amsterdam"
+    assert (args["event_duration_hour"], args["event_duration_minutes"]) == (0, 30)
+    assert args["summary"] == "Haircut: Tom" and args["send_updates"] is False
+    assert kw == {"user_id": "owner-1", "connected_account_id": "ca_1"}
+    assert not any("not copied" in n for n in notes)
+
+
+def test_calendar_sync_failure_keeps_booking_and_warns_owner():
+    from chairflow.calendar_sync import ComposioSink
+    notes = []
+    cal = _book_with_sink(ComposioSink(client=StubComposio(fail=True), user_id="o"), notes)
+    assert "14:00" not in cal.free_slots(datetime(2026, 12, 23).date(), "Haircut", NOW)
+    assert any("not copied" in n and "ConnectionError" in n for n in notes)
+
+
+def test_no_customer_contact_data_goes_to_calendar_and_from_env_is_optional(monkeypatch):
+    from chairflow.calendar_sync import ComposioSink, event_arguments
+    args = event_arguments({"id": 3, "start": "2026-12-23T14:00", "service": "Haircut + beard", "customer": "Tom", "minutes": 60}, B)
+    assert (args["event_duration_hour"], args["event_duration_minutes"]) == (1, 0)
+    assert "contact" not in str(args).lower() and "chat" not in str(args).lower()
+    monkeypatch.delenv("COMPOSIO_API_KEY", raising=False)
+    assert ComposioSink.from_env() is None

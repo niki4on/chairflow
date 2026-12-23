@@ -5,6 +5,7 @@ import time
 import urllib.request
 
 from .agent import Agent
+from .calendar_sync import ComposioSink
 from .calendar import Calendar
 from .llm import NebiusClient
 
@@ -21,7 +22,8 @@ def main(business_path="business.json", db_path="bookings.db"):
 
     business = json.load(open(business_path))
     agent = Agent(NebiusClient(), Calendar(business, db_path), business,
-                  notify=(lambda t: call("sendMessage", chat_id=owner, text=t)) if owner else None)
+                  notify=(lambda t: call("sendMessage", chat_id=owner, text=t)) if owner else None,
+                  calendar_sink=ComposioSink.from_env())
     offset = 0
     print("Bot running. Ctrl+C to stop.")
     while True:

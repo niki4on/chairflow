@@ -10,7 +10,7 @@ notifies the owner. It runs on **Nebius Token Factory** (open model with tool ca
 - Prevents double bookings, bookings in the past, outside opening hours and off the slot grid. All checks are plain code, not prompts.
 - A customer can cancel only their own bookings.
 - Sends the owner a Telegram message for every new booking.
-- Standard library only, Python 3.9 or newer. No dependencies (`pytest` only for the tests). SQLite storage.
+- Standard library only, Python 3.9 or newer. No required dependencies (`pytest` for the tests, `composio` only if you enable the calendar copy). SQLite storage.
 
 ## How Nebius is used
 `chairflow/llm.py` calls `POST https://api.tokenfactory.eu-south1.nebius.com/v1/chat/completions` with the model's function-calling
@@ -19,6 +19,15 @@ result back until the model produces the final answer. Default model is `zai-org
 
 ## Verified on the live model
 Run on Nebius Token Factory with `zai-org/GLM-5.4` (English and Dutch bookings, a taken slot with alternatives, owner notification, about 10 thousand tokens in total): see [docs/LIVE_RUN.md](docs/LIVE_RUN.md) and the raw chat in `docs/live_chat.json`. The model sometimes books straight after the name and time, so code allows a booking only after an explicit customer "yes" (covered by a test). Not tested yet: the Telegram front end against the real Telegram API (it is a thin loop around the same agent).
+
+## Owner calendar through Composio (optional)
+After a confirmed booking, `chairflow/calendar_sync.py` creates an event in the owner's Google Calendar by calling the Composio tool `GOOGLECALENDAR_CREATE_EVENT` (`composio.tools.execute`). Only service, customer name, time and duration are sent; no contact data, no attendees, no e-mails to anyone. If the call fails, the booking stays valid and the owner gets a Telegram note.
+```
+pip install composio
+export COMPOSIO_API_KEY=...  COMPOSIO_USER_ID=...  # user id the Google Calendar was connected under
+export COMPOSIO_CONNECTED_ACCOUNT=...                # optional, id of the connected account
+```
+Status: unit-tested with a stub of the Composio client (3 tests). Not yet run against a live Composio account and a real calendar.
 
 ## Run
 ```

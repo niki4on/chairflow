@@ -52,11 +52,12 @@ def is_yes(text):
 
 
 class Agent:
-    def __init__(self, llm, calendar, business, notify=None, now_fn=None, max_steps=6):
+    def __init__(self, llm, calendar, business, notify=None, now_fn=None, max_steps=6, calendar_sink=None):
         self.llm, self.cal, self.b = llm, calendar, business
         if now_fn is None:
             now_fn = lambda: local_now(business)
         self.notify, self.now_fn, self.max_steps = notify, now_fn, max_steps
+        self.sink = calendar_sink
         self.history = {}  # chat_id -> messages
 
     def _run_tool(self, chat_id, name, args):
@@ -80,6 +81,12 @@ class Agent:
             res = self.cal.book(args.get("start", ""), args.get("service", ""), args.get("customer_name", ""), str(chat_id), now)
             if res.get("ok") and self.notify:
                 self.notify(f"New booking #{res['id']}: {args.get('customer_name')} - {res['service']} at {res['start']} (chat {chat_id})")
+            if res.get("ok") and self.sink:
+                svc = self.cal.service(res["service"])
+                sync = self.sink.add_booking({"id": res["id"], "start": res["start"], "service": res["service"],
+                                              "customer": args.get("customer_name", ""), "minutes": svc["minutes"]}, self.b)
+                if not sync.get("synced") and self.notify:
+                    self.notify(f"Booking #{res['id']} was saved but not copied to the owner's calendar ({sync.get('reason')}).")
             return res
         if name == "cancel_appointment":
             return self.cal.cancel(args.get("booking_id", -1), str(chat_id))

@@ -65,11 +65,14 @@ def test_agent_full_flow_and_owner_notification():
     notes = []
     llm = FakeLLM(
         call(1, "check_availability", date="2026-12-22", service="Haircut"),
+        {"role": "assistant", "content": "Haircut today 15:00, 25 EUR, Jan. Reply yes to book."},
         call(2, "book_appointment", start="2026-12-22T15:00", service="Haircut", customer_name="Jan"),
         {"role": "assistant", "content": "Booked: Tue 15:00, Haircut, 25 EUR."},
     )
     a = Agent(llm, Calendar(B), B, notify=notes.append, now_fn=lambda: NOW)
-    assert "15:00" in a.reply(7, "Haircut today at 15:00, I'm Jan")
+    a.reply(7, "Haircut today at 15:00, I'm Jan")
+    assert notes == []
+    assert "15:00" in a.reply(7, "yes")
     assert len(notes) == 1 and "Jan" in notes[0]
     tool_msgs = [m for m in a.history[7] if m["role"] == "tool"]
     assert json.loads(tool_msgs[1]["content"])["ok"] is True
@@ -90,3 +93,20 @@ def test_customer_cannot_cancel_other_chat_booking_via_agent():
     a = Agent(llm, cal, B, now_fn=lambda: NOW)
     a.reply(2, "cancel booking")
     assert json.loads([m for m in a.history[2] if m["role"] == "tool"][0]["content"]) == {"ok": False}
+
+
+def test_booking_needs_explicit_yes():
+    from chairflow.agent import is_yes
+    assert is_yes("yes please") and is_yes("Ja, klopt") and not is_yes("14:00 please, my name is Tom")
+    cal = Calendar(B)
+    llm = FakeLLM(
+        call(1, "book_appointment", start="2026-12-23T14:00", service="Haircut", customer_name="Tom"),
+        {"role": "assistant", "content": "Shall I book it? Reply yes."},
+    )
+    ag = Agent(llm, cal, B, now_fn=lambda: NOW)
+    ag.reply("c", "tomorrow 14:00 haircut, I'm Tom")
+    assert cal.free_slots(datetime(2026, 12, 23).date(), "Haircut", NOW).count("14:00") == 1  # not booked
+    llm.q = [call(2, "book_appointment", start="2026-12-23T14:00", service="Haircut", customer_name="Tom"),
+             {"role": "assistant", "content": "Booked."}]
+    ag.reply("c", "yes")
+    assert "14:00" not in cal.free_slots(datetime(2026, 12, 23).date(), "Haircut", NOW)

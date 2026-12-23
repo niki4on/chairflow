@@ -1,5 +1,6 @@
 """Tool-calling booking agent. The LLM only proposes calls; this code validates and runs them."""
 import json
+import re
 from datetime import datetime, date, timedelta
 
 TOOLS = [
@@ -29,8 +30,16 @@ def system_prompt(b, now):
         f"Today is {now:%A %Y-%m-%d}, time {now:%H:%M}. "
         "Reply in the customer's language, short and friendly. Never invent prices, times or bookings: "
         "use the tools. Offer only times returned by check_availability. Ask for the customer's name and "
-        "confirm service and time before booking. After a successful booking, repeat the date, time, service and price."
+        "Before booking, write one summary line (service, date, time, price, name) and ask the customer to reply yes. "
+        "Call book_appointment only after that yes, never in the same turn in which you ask. After a successful booking, repeat the date, time, service and price."
     )
+
+
+YES = re.compile(r"\b(yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|correct|ja|jawel|oke|prima|klopt|bevestig|bevestigd|да|ага|подтверждаю|si|oui)\b", re.I)
+
+
+def is_yes(text):
+    return bool(YES.search(text or ""))
 
 
 class Agent:
@@ -50,6 +59,13 @@ class Agent:
                 return {"error": "bad_date"}
             return {"date": args["date"], "free_starts": self.cal.free_slots(day, args.get("service", ""), now)}
         if name == "book_appointment":
+            # Code-level guard: a booking needs an earlier bot question and a "yes" in the customer's latest message.
+            msgs = self.history.get(chat_id, [])
+            asked = any(m["role"] == "assistant" and not m.get("tool_calls") for m in msgs)
+            last_user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+            if not (asked and is_yes(last_user)):
+                return {"ok": False, "error": "needs_customer_yes",
+                        "hint": "Summarise service, date, time, price and name, ask the customer to reply yes, then book."}
             res = self.cal.book(args.get("start", ""), args.get("service", ""), args.get("customer_name", ""), str(chat_id), now)
             if res.get("ok") and self.notify:
                 self.notify(f"New booking #{res['id']}: {args.get('customer_name')} - {res['service']} at {res['start']} (chat {chat_id})")

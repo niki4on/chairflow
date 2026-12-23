@@ -10,12 +10,15 @@ notifies the owner. It runs on **Nebius Token Factory** (open model with tool ca
 - Prevents double bookings, bookings in the past, outside opening hours and off the slot grid. All checks are plain code, not prompts.
 - A customer can cancel only their own bookings.
 - Sends the owner a Telegram message for every new booking.
-- Standard library only. No dependencies. SQLite storage.
+- Standard library only, Python 3.9 or newer. No dependencies (`pytest` only for the tests). SQLite storage.
 
 ## How Nebius is used
 `chairflow/llm.py` calls `POST https://api.tokenfactory.eu-south1.nebius.com/v1/chat/completions` with the model's function-calling
 interface. The model proposes a tool call, `chairflow/agent.py` validates and runs it against the calendar, and feeds the
 result back until the model produces the final answer. Default model is `zai-org/GLM-5.4` (supports function calling); override with `NEBIUS_MODEL`. Endpoint override: `NEBIUS_BASE_URL`.
+
+## Verified on the live model
+Run on Nebius Token Factory with `zai-org/GLM-5.4` (English and Dutch bookings, a taken slot with alternatives, owner notification, about 10 thousand tokens in total): see [docs/LIVE_RUN.md](docs/LIVE_RUN.md) and the raw chat in `docs/live_chat.json`. The model sometimes books straight after the name and time, so code allows a booking only after an explicit customer "yes" (covered by a test). Not tested yet: the Telegram front end against the real Telegram API (it is a thin loop around the same agent).
 
 ## Run
 ```
@@ -30,7 +33,7 @@ Edit `business.json` for another business: name, address, hours, services, price
 ```
 python3 -m pytest -q tests
 ```
-Tests use a scripted fake model, so they need no API key. They cover slot generation, overlap and double booking,
+Tests use a scripted fake model (9 tests), so they need no API key. They cover slot generation, overlap and double booking,
 validation, ownership of cancellations, the full tool-calling flow and a model that returns broken tool calls.
 
 ## License

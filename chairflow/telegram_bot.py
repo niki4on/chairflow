@@ -31,7 +31,7 @@ def main(business_path="business.json", db_path="bookings.db"):
                 m = u.get("message") or {}
                 if m.get("text"):
                     call("sendChatAction", chat_id=m["chat"]["id"], action="typing")
-                    call("sendMessage", chat_id=m["chat"]["id"], text=agent.reply(m["chat"]["id"], m["text"]))
+                    call("sendMessage", chat_id=m["chat"]["id"], text=agent.reply(m["chat"]["id"], m["text"]).replace("**", ""))
         except Exception as e:
             print("error:", type(e).__name__)
             time.sleep(3)

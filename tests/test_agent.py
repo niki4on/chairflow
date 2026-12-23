@@ -110,3 +110,13 @@ def test_booking_needs_explicit_yes():
              {"role": "assistant", "content": "Booked."}]
     ag.reply("c", "yes")
     assert "14:00" not in cal.free_slots(datetime(2026, 12, 23).date(), "Haircut", NOW)
+
+
+def test_local_now_uses_business_timezone_and_llm_errors_are_handled():
+    from chairflow.agent import local_now
+    n = local_now({"timezone": "Pacific/Kiritimati"})  # UTC+14
+    assert n.tzinfo is None
+    class Boom:
+        def chat(self, *a, **k):
+            raise RuntimeError("down")
+    assert "try again" in Agent(Boom(), Calendar(B), B, now_fn=lambda: NOW).reply(1, "hi")

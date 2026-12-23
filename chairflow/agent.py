@@ -35,6 +35,15 @@ def system_prompt(b, now):
     )
 
 
+def local_now(business):
+    """Current wall-clock time in the business's own timezone (naive), so a server in another zone still books correctly."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(business.get("timezone", "UTC"))).replace(tzinfo=None)
+    except Exception:
+        return datetime.now()
+
+
 YES = re.compile(r"\b(yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|correct|ja|jawel|oke|prima|klopt|bevestig|bevestigd|да|ага|подтверждаю|si|oui)\b", re.I)
 
 
@@ -43,8 +52,10 @@ def is_yes(text):
 
 
 class Agent:
-    def __init__(self, llm, calendar, business, notify=None, now_fn=datetime.now, max_steps=6):
+    def __init__(self, llm, calendar, business, notify=None, now_fn=None, max_steps=6):
         self.llm, self.cal, self.b = llm, calendar, business
+        if now_fn is None:
+            now_fn = lambda: local_now(business)
         self.notify, self.now_fn, self.max_steps = notify, now_fn, max_steps
         self.history = {}  # chat_id -> messages
 
@@ -80,7 +91,10 @@ class Agent:
         msgs[:] = msgs[-30:]
         for _ in range(self.max_steps):
             full = [{"role": "system", "content": system_prompt(self.b, self.now_fn())}] + msgs
-            m = self.llm.chat(full, TOOLS)
+            try:
+                m = self.llm.chat(full, TOOLS)
+            except Exception:
+                return "Sorry, I cannot reach the booking system right now. Please try again in a minute."
             calls = m.get("tool_calls") or []
             if not calls:
                 answer = m.get("content") or ""

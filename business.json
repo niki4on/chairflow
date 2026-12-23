@@ -1,0 +1,14 @@
+{
+  "name": "Demo Barbershop",
+  "address": "Example Street 1, Amsterdam",
+  "timezone": "Europe/Amsterdam",
+  "open_days": [0, 1, 2, 3, 4, 5],
+  "open_from": "10:00",
+  "open_until": "20:00",
+  "slot_minutes": 30,
+  "services": [
+    {"name": "Haircut", "price_eur": 25, "minutes": 30},
+    {"name": "Beard trim", "price_eur": 15, "minutes": 30},
+    {"name": "Haircut + beard", "price_eur": 35, "minutes": 60}
+  ]
+}

@@ -1,0 +1,82 @@
+"""Tool-calling booking agent. The LLM only proposes calls; this code validates and runs them."""
+import json
+from datetime import datetime, date, timedelta
+
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "list_services", "description": "List services with prices and durations.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "check_availability", "description": "Free start times on a day for a service.",
+        "parameters": {"type": "object", "properties": {
+            "date": {"type": "string", "description": "YYYY-MM-DD"},
+            "service": {"type": "string"}}, "required": ["date", "service"]}}},
+    {"type": "function", "function": {
+        "name": "book_appointment", "description": "Book a slot. Only call after the customer confirmed service, time and name.",
+        "parameters": {"type": "object", "properties": {
+            "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM"},
+            "service": {"type": "string"}, "customer_name": {"type": "string"}}, "required": ["start", "service", "customer_name"]}}},
+    {"type": "function", "function": {
+        "name": "cancel_appointment", "description": "Cancel one of this customer's bookings by id.",
+        "parameters": {"type": "object", "properties": {"booking_id": {"type": "integer"}}, "required": ["booking_id"]}}},
+]
+
+
+def system_prompt(b, now):
+    return (
+        f"You are the booking assistant of {b['name']} ({b['address']}). "
+        f"Open {b['open_from']}-{b['open_until']}, closed on days not in weekday list {b['open_days']} (0=Monday). "
+        f"Today is {now:%A %Y-%m-%d}, time {now:%H:%M}. "
+        "Reply in the customer's language, short and friendly. Never invent prices, times or bookings: "
+        "use the tools. Offer only times returned by check_availability. Ask for the customer's name and "
+        "confirm service and time before booking. After a successful booking, repeat the date, time, service and price."
+    )
+
+
+class Agent:
+    def __init__(self, llm, calendar, business, notify=None, now_fn=datetime.now, max_steps=6):
+        self.llm, self.cal, self.b = llm, calendar, business
+        self.notify, self.now_fn, self.max_steps = notify, now_fn, max_steps
+        self.history = {}  # chat_id -> messages
+
+    def _run_tool(self, chat_id, name, args):
+        now = self.now_fn()
+        if name == "list_services":
+            return self.b["services"]
+        if name == "check_availability":
+            try:
+                day = date.fromisoformat(args["date"])
+            except (KeyError, ValueError):
+                return {"error": "bad_date"}
+            return {"date": args["date"], "free_starts": self.cal.free_slots(day, args.get("service", ""), now)}
+        if name == "book_appointment":
+            res = self.cal.book(args.get("start", ""), args.get("service", ""), args.get("customer_name", ""), str(chat_id), now)
+            if res.get("ok") and self.notify:
+                self.notify(f"New booking #{res['id']}: {args.get('customer_name')} - {res['service']} at {res['start']} (chat {chat_id})")
+            return res
+        if name == "cancel_appointment":
+            return self.cal.cancel(args.get("booking_id", -1), str(chat_id))
+        return {"error": "unknown_tool"}
+
+    def reply(self, chat_id, text):
+        msgs = self.history.setdefault(chat_id, [])
+        msgs.append({"role": "user", "content": text})
+        msgs[:] = msgs[-30:]
+        for _ in range(self.max_steps):
+            full = [{"role": "system", "content": system_prompt(self.b, self.now_fn())}] + msgs
+            m = self.llm.chat(full, TOOLS)
+            calls = m.get("tool_calls") or []
+            if not calls:
+                answer = m.get("content") or ""
+                msgs.append({"role": "assistant", "content": answer})
+                return answer
+            msgs.append({"role": "assistant", "content": m.get("content"), "tool_calls": calls})
+            for c in calls:
+                try:
+                    args = json.loads(c["function"]["arguments"] or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                result = self._run_tool(chat_id, c["function"]["name"], args)
+                msgs.append({"role": "tool", "tool_call_id": c["id"], "name": c["function"]["name"],
+                             "content": json.dumps(result, ensure_ascii=False)})
+        return "Sorry, something went wrong. Please try again."

@@ -75,7 +75,31 @@ for step in chat:
     frames.append((page(msgs, notes, cap, ttl), secs))
     idx[c] += 1
 frames.append((card([(48, "Cost: about 10 thousand tokens for this whole demo."), (28, "Code: github.com/niki4on/chairflow (MIT)"),
-                     (24, "8 tests, double-booking and yes-before-booking rules enforced in code.")]), 6))
+                     (24, "9 tests, double-booking and yes-before-booking rules enforced in code.")]), 6))
+NARRATION = [
+    "ChairFlow is a booking assistant for small barbershops. It runs on Nebius Token Factory, with the open model GLM five point four. These are real replies from the model.",
+    "A customer asks what the shop offers.",
+    "The model calls a tool to read the services. Prices come from the shop's file, not from the model's memory.",
+    "The customer wants a haircut tomorrow afternoon.",
+    "The model checks free slots through a second tool, then summarises the booking and asks for a yes.",
+    "The customer says yes.",
+    "Only now is the booking created. The code enforces this rule, not the prompt. The owner gets a notification.",
+    "A second customer writes in Dutch and asks for the same time.",
+    "That time is taken. Double booking is blocked in code, so the model offers the free times instead.",
+    "The customer picks half past two.",
+    "The model summarises in Dutch and asks for confirmation.",
+    "The customer confirms.",
+    "The booking is created and the owner is notified again.",
+    "The whole demo used about ten thousand tokens. The code is open source under the MIT licence, with nine tests. Thank you.",
+]
+assert len(NARRATION) == len(frames), (len(NARRATION), len(frames))
+durs = []
+for i, (h, s) in enumerate(frames):
+    subprocess.run(["flite", "-voice", "slt", "-t", NARRATION[i], "-o", f"{out}/n{i:02d}.wav"], check=True, capture_output=True)
+    d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f"{out}/n{i:02d}.wav"],
+                             capture_output=True, text=True).stdout)
+    durs.append(max(s, d + 0.8))
+frames = [(h, durs[i]) for i, (h, _) in enumerate(frames)]
 for i, (h, s) in enumerate(frames):
     open(f"{out}/f{i:02d}.html", "w").write(h)
     subprocess.run(["google-chrome", "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--window-size=1280,720",
@@ -84,6 +108,12 @@ with open(f"{out}/list.txt", "w") as f:
     for i, (_, s) in enumerate(frames):
         f.write(f"file 'f{i:02d}.png'\nduration {s}\n")
     f.write(f"file 'f{len(frames)-1:02d}.png'\n")
+with open(f"{out}/alist.txt", "w") as f:
+    for i, (_, sec) in enumerate(frames):
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", f"{out}/n{i:02d}.wav", "-af", f"apad=whole_dur={sec}", "-ar", "44100", f"{out}/p{i:02d}.wav"], check=True)
+        f.write(f"file 'p{i:02d}.wav'\n")
+subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", f"{out}/alist.txt", "-c:a", "aac", f"{out}/audio.m4a"], check=True)
 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", f"{out}/list.txt", "-vf", "fps=15,format=yuv420p",
-                "-c:v", "libx264", "-crf", "26", f"{out}/chairflow_demo.mp4"], check=True)
+                "-c:v", "libx264", "-crf", "26", f"{out}/video_only.mp4"], check=True)
 print(sum(s for _, s in frames), "seconds,", len(frames), "frames")
+subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", f"{out}/video_only.mp4", "-i", f"{out}/audio.m4a", "-c:v", "copy", "-c:a", "copy", "-shortest", f"{out}/chairflow_demo.mp4"], check=True)

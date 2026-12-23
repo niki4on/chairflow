@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChairFlow booking chat demo</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#eef1f5;color:#1b2430;display:flex;justify-content:center}
+.app{width:100%;max-width:520px;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#fff;box-shadow:0 0 30px rgba(0,0,0,.08)}
+header{background:#1f2937;color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px}
+header b{font-size:17px}header small{display:block;color:#b7c0cc;font-size:12px}
+header button{margin-left:auto;background:transparent;color:#fff;border:1px solid #6b7686;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer}
+.note{background:#fff7e0;border-bottom:1px solid #f0dfaa;padding:8px 16px;font-size:12.5px;line-height:1.4}
+.note a{color:#9a4a00}
+#log{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:8px;background:#f6f4ef}
+.m{max-width:85%;padding:9px 12px;border-radius:14px;line-height:1.4;font-size:15px;white-space:pre-wrap;word-wrap:break-word}
+.bot{align-self:flex-start;background:#fff;border:1px solid #e4e0d6;border-bottom-left-radius:4px}
+.me{align-self:flex-end;background:#d8f0dc;border-bottom-right-radius:4px}
+.sys{align-self:center;background:#e8ecf2;color:#4a5566;font-size:12.5px;padding:5px 10px;border-radius:10px}
+#chips{padding:8px 12px 0;display:flex;flex-wrap:wrap;gap:6px;background:#fff;border-top:1px solid #e5e8ee;max-height:132px;overflow-y:auto}
+#chips button{border:1px solid #c9d1dc;background:#f3f6fa;border-radius:18px;padding:8px 13px;font-size:14px;cursor:pointer;min-height:38px}
+#chips button:hover{background:#e6edf6}
+form{display:flex;gap:8px;padding:10px 12px;background:#fff}
+input{flex:1;min-width:0;font-size:16px;padding:10px 12px;border:1px solid #c9d1dc;border-radius:22px;outline:none}
+input:focus{border-color:#e0622a}
+form button{background:#e0622a;color:#fff;border:0;border-radius:22px;padding:0 18px;font-size:15px;cursor:pointer;min-height:42px}
+</style>
+</head>
+<body>
+<div class="app">
+<header><div><b>Demo Barbershop</b><small>Example Street 1, Amsterdam. Open Mon-Sat 10:00-20:00</small></div><button id="reset" type="button">Restart</button></header>
+<div class="note"><b>Simplified demo.</b> This page runs on fixed rules in your browser: no AI model, no server, nothing is stored or sent. The real ChairFlow bot understands free-form messages in any language with GLM-5.4 on Nebius Token Factory and applies the same booking rules in code. <a href="https://github.com/niki4on/chairflow">Code</a></div>
+<div id="log" aria-live="polite"></div>
+<div id="chips"></div>
+<form id="f" autocomplete="off"><input id="t" type="text" placeholder="Type here, or tap a button" aria-label="Message"><button type="submit">Send</button></form>
+</div>
+<script>
+(function () {
+  "use strict";
+  var B = {
+    open_days: [0, 1, 2, 3, 4, 5], open_from: "10:00", open_until: "20:00", slot_minutes: 30,
+    services: [{ name: "Haircut", price_eur: 25, minutes: 30 }, { name: "Beard trim", price_eur: 15, minutes: 30 }, { name: "Haircut + beard", price_eur: 35, minutes: 60 }]
+  };
+  var DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+  // ---- time helpers (minutes since midnight, dates as YYYY-MM-DD strings) ----
+  function amsterdamNow() {
+    var p = {};
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
+    return { date: p.year + "-" + p.month + "-" + p.day, min: parseInt(p.hour, 10) * 60 + parseInt(p.minute, 10) };
+  }
+  function parseDate(s) { var a = s.split("-"); return new Date(Date.UTC(+a[0], +a[1] - 1, +a[2])); }
+  function fmtDate(d) { return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0"); }
+  function addDays(s, n) { var d = parseDate(s); d.setUTCDate(d.getUTCDate() + n); return fmtDate(d); }
+  function weekday(s) { return (parseDate(s).getUTCDay() + 6) % 7; }
+  function hm(min) { return String(Math.floor(min / 60)).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0"); }
+  function toMin(t) { var a = t.split(":"); return +a[0] * 60 + +a[1]; }
+  function niceDate(s) { var d = parseDate(s); return DAYS[weekday(s)] + " " + d.getUTCDate() + "/" + (d.getUTCMonth() + 1); }
+
+  // ---- calendar rules: same checks as chairflow/calendar.py ----
+  var Cal = {
+    bookings: [], nextId: 1,
+    service: function (name) {
+      var n = (name || "").trim().toLowerCase(), i;
+      for (i = 0; i < B.services.length; i++) if (B.services[i].name.toLowerCase() === n) return B.services[i];
+      for (i = 0; i < B.services.length; i++) if (B.services[i].name.toLowerCase().indexOf(n) >= 0 && n) return B.services[i];
+      return null;
+    },
+    hours: function (day) { return B.open_days.indexOf(weekday(day)) < 0 ? null : [toMin(B.open_from), toMin(B.open_until)]; },
+    free: function (day, s, e) {
+      return !this.bookings.some(function (b) { return b.status === "confirmed" && b.day === day && s < b.end && e > b.start; });
+    },
+    freeSlots: function (day, serviceName, now) {
+      var svc = this.service(serviceName), h = this.hours(day), out = [], t;
+      if (!svc || !h) return out;
+      for (t = h[0]; t + svc.minutes <= h[1]; t += B.slot_minutes) {
+        var future = day > now.date || (day === now.date && t > now.min);
+        if (future && this.free(day, t, t + svc.minutes)) out.push(hm(t));
+      }
+      return out;
+    },
+    check: function (day, time, serviceName, now) {
+      var svc = this.service(serviceName);
+      if (!svc) return { ok: false, error: "unknown_service" };
+      var start = toMin(time), end = start + svc.minutes, h = this.hours(day);
+      if (day < now.date || (day === now.date && start <= now.min)) return { ok: false, error: "in_the_past" };
+      if (!h || start < h[0] || end > h[1]) return { ok: false, error: "closed" };
+      if ((start - h[0]) % B.slot_minutes) return { ok: false, error: "not_on_slot_grid" };
+      if (!this.free(day, start, end)) return { ok: false, error: "slot_taken", alternatives: this.freeSlots(day, svc.name, now).slice(0, 5) };
+      return { ok: true, svc: svc, start: start, end: end };
+    },
+    book: function (day, time, serviceName, customer, now) {
+      var c = this.check(day, time, serviceName, now);
+      if (!c.ok) return c;
+      var b = { id: this.nextId++, day: day, start: c.start, end: c.end, service: c.svc.name, customer: customer, price: c.svc.price_eur, status: "confirmed", mine: true };
+      this.bookings.push(b);
+      return { ok: true, id: b.id, booking: b };
+    },
+    cancel: function (id) {
+      var b = this.bookings.filter(function (x) { return x.id === id && x.mine && x.status === "confirmed"; })[0];
+      if (!b) return { ok: false };
+      b.status = "cancelled"; return { ok: true };
+    },
+    seed: function (now) {
+      // Other customers' bookings, so a busy slot can be tried. Not "mine": they cannot be cancelled here.
+      this.bookings = []; this.nextId = 1;
+      var self = this, d;
+      for (d = 0; d < 10; d++) {
+        var day = addDays(now.date, d);
+        if (!this.hours(day)) continue;
+        [[660, 30], [840, 30], [990, 30], [720, 60]].forEach(function (x, i) {
+          if ((d + i) % 3 === 2) return;
+          self.bookings.push({ id: 900 + d * 10 + i, day: day, start: x[0], end: x[0] + x[1], service: "-", customer: "other", status: "confirmed", mine: false });
+        });
+      }
+    }
+  };
+  window.ChairFlowDemo = { Cal: Cal, B: B, addDays: addDays, hm: hm, now: function () { return now; } };
+
+  // ---- chat UI ----
+  var log = document.getElementById("log"), chips = document.getElementById("chips"), inp = document.getElementById("t");
+  var S, now;
+  function say(text, who) { var d = document.createElement("div"); d.className = "m " + (who || "bot"); d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight; }
+  function setChips(list) {
+    chips.innerHTML = "";
+    list.forEach(function (c) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = c[0];
+      b.addEventListener("click", function () { handle(c[1] || c[0], c[0]); }); chips.appendChild(b);
+    });
+  }
+  function openDays(n) { var out = [], d = 0; while (out.length < n && d < 14) { var x = addDays(now.date, d++); if (Cal.hours(x) && Cal.freeSlots(x, S.service || "Haircut", now).length) out.push(x); } return out; }
+  function myBookings() { return Cal.bookings.filter(function (b) { return b.mine && b.status === "confirmed"; }); }
+
+  function init() {
+    now = amsterdamNow(); Cal.seed(now); log.innerHTML = "";
+    S = { service: null, day: null, time: null, name: null, awaiting: "service" };
+    say("Hi! I book appointments for Demo Barbershop. Prices: Haircut EUR 25, Beard trim EUR 15, Haircut + beard EUR 35. What would you like?");
+    ask();
+  }
+
+  // ---- understanding the visitor's text (fixed rules) ----
+  function pService(t) {
+    if (/\b(both|combo|combination)\b|\+|(hair|cut).*(beard|baard)|(beard|baard).*(hair|cut)/.test(t)) return "Haircut + beard";
+    if (/beard|baard|trim/.test(t)) return "Beard trim";
+    if (/hair|cut|knip|knippen/.test(t)) return "Haircut";
+    if (/^\s*3\s*$/.test(t)) return "Haircut + beard";
+    if (/^\s*2\s*$/.test(t)) return "Beard trim";
+    if (/^\s*1\s*$/.test(t)) return "Haircut";
+    return null;
+  }
+  function pDay(t) {
+    var m;
+    if (/\b(today|vandaag)\b/.test(t)) return now.date;
+    if (/\b(tomorrow|morgen)\b/.test(t)) return addDays(now.date, 1);
+    if ((m = t.match(/\b(20\d\d)-(\d\d)-(\d\d)\b/))) return m[0];
+    var names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], i;
+    for (i = 0; i < 7; i++) if (new RegExp("\\b" + names[i]).test(t)) { for (var k = 0; k < 8; k++) { var x = addDays(now.date, k); if (weekday(x) === i && (k > 0 || true)) return x; } }
+    if ((m = t.match(/\b(\d{1,2})[\/.](\d{1,2})\b/)) && !/:/.test(m[0])) {
+      var d = +m[1], mo = +m[2];
+      if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
+        var y = +now.date.slice(0, 4), s = y + "-" + String(mo).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+        if (s < now.date) s = (y + 1) + s.slice(4); return s;
+      }
+    }
+    return null;
+  }
+  function pTime(t) {
+    var m = t.match(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/);
+    if (m) return hm(+m[1] * 60 + +m[2]);
+    m = t.match(/\b(1[0-2]|0?[1-9])\s*(am|pm)\b/);
+    if (m) { var h = +m[1] % 12 + (m[2] === "pm" ? 12 : 0); return hm(h * 60); }
+    m = t.match(/\b(?:at|om)\s+([01]?\d|2[0-3])\b/);
+    if (m) return hm(+m[1] * 60);
+    return null;
+  }
+
+  function ask() {
+    if (!S.service) { S.awaiting = "service"; say("Which service?"); setChips([["Haircut (EUR 25)", "haircut"], ["Beard trim (EUR 15)", "beard trim"], ["Haircut + beard (EUR 35)", "haircut + beard"]]); return; }
+    if (!S.day) {
+      S.awaiting = "day"; say(S.service + ", good. Which day? I am open Monday to Saturday, 10:00-20:00.");
+      setChips(openDays(5).map(function (d) { return [niceDate(d), d]; })); return;
+    }
+    if (!S.time) {
+      S.awaiting = "time"; var fs = Cal.freeSlots(S.day, S.service, now);
+      if (!fs.length) { S.day = null; say("There is no free time for " + S.service + " on that day. Pick another day."); return ask(); }
+      say("Free times on " + niceDate(S.day) + " for " + S.service + ":\n" + fs.join("  ") + "\nTap one or type a time like 15:30.");
+      setChips(fs.slice(0, 16).map(function (x) { return [x, x]; })); return;
+    }
+    if (!S.name) { S.awaiting = "name"; say("What name should I put the booking under?"); setChips([]); return; }
+    var svc = Cal.service(S.service);
+    S.awaiting = "confirm";
+    say("Please check: " + S.service + ", " + niceDate(S.day) + " at " + S.time + ", EUR " + svc.price_eur + ", name " + S.name + ".\nReply yes to confirm.");
+    setChips([["Yes", "yes"], ["No, change it", "no"]]);
+  }
+
+  function showMine() {
+    var l = myBookings();
+    if (!l.length) { say("You have no bookings in this demo yet."); return ask(); }
+    say("Your bookings:\n" + l.map(function (b) { return "#" + b.id + " " + b.service + ", " + niceDate(b.day) + " " + hm(b.start); }).join("\n") + "\nWhich one should I cancel?");
+    S.awaiting = "cancel";
+    setChips(l.map(function (b) { return ["Cancel #" + b.id, "cancel " + b.id]; }).concat([["Keep them", "keep"]]));
+  }
+
+  function tryBook() {
+    var r = Cal.book(S.day, S.time, S.service, S.name, now);
+    if (r.ok) {
+      var b = r.booking;
+      say("Booked. #" + b.id + ": " + b.service + ", " + niceDate(b.day) + " at " + hm(b.start) + ", EUR " + b.price + ", under the name " + b.customer + ". See you then!");
+      say("In the live bot the owner now gets a Telegram message, and an event can be copied to the owner's calendar.", "sys");
+      S.service = S.day = S.time = S.name = null; S.awaiting = "done";
+      setChips([["Book another", "book"], ["Cancel a booking", "cancel"], ["Try a taken slot", "taken"]]); return;
+    }
+    if (r.error === "slot_taken") {
+      say("Sorry, " + S.time + " on " + niceDate(S.day) + " is already taken." + (r.alternatives.length ? " Nearest free times: " + r.alternatives.join(", ") + "." : ""));
+      S.time = null; return ask();
+    }
+    var msg = { in_the_past: "That time has already passed.", closed: "We are closed then. Opening hours are 10:00-20:00, Monday to Saturday, and the service must end before closing.", not_on_slot_grid: "Appointments start on the half hour, for example 14:00 or 14:30." }[r.error] || "I could not book that.";
+    say(msg); S.time = null; ask();
+  }
+
+  function handle(raw, shown) {
+    var text = (raw || "").trim(); if (!text) return;
+    say(shown || text, "me"); inp.value = "";
+    var t = text.toLowerCase();
+    if (/^(restart|reset|start over)$/.test(t)) return init();
+    if (S.awaiting === "name") {
+      var nm = text.replace(/^(my name is|i am|i'm|it's|name:)\s+/i, "").replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 30);
+      if (!nm) { say("Please type a name."); return; }
+      S.name = nm; return ask();
+    }
+    if (S.awaiting === "confirm") {
+      if (/\b(yes|yep|yeah|ok|okay|sure|confirm|ja|oke|prima|klopt)\b/.test(t)) return tryBook();
+      if (/\b(no|nope|nee|change)\b/.test(t)) { S.day = S.time = null; say("No problem. Let us pick again."); return ask(); }
+      say("Please reply yes to confirm, or no to change it."); return;
+    }
+    if (/\bcancel\b|\bannul/.test(t)) {
+      var m = t.match(/cancel\s*#?(\d+)/);
+      if (m) {
+        var r = Cal.cancel(+m[1]);
+        say(r.ok ? "Booking #" + m[1] + " is cancelled." : "I can only cancel your own bookings. Booking #" + m[1] + " is not one of them.");
+        S.service = S.day = S.time = null; S.awaiting = "done"; setChips([["Book another", "book"]]); return;
+      }
+      return showMine();
+    }
+    if (S.awaiting === "cancel" && /keep/.test(t)) { say("Okay, nothing changed."); return ask(); }
+    if (t === "taken") {
+      var tk = Cal.bookings.filter(function (b) { return !b.mine && b.status === "confirmed" && (b.day > now.date || (b.day === now.date && b.start > now.min)); })[0], dd = now.date;
+      S.service = "Haircut"; S.day = tk ? tk.day : dd; S.time = tk ? hm(tk.start) : null;
+      say("Trying to book Haircut on " + niceDate(S.day) + " at " + (S.time || "?") + ", a time another customer already has.", "sys");
+      if (S.time) { var rt = Cal.check(S.day, S.time, S.service, now); if (!rt.ok) return tryBookCheck(rt); } return ask();
+    }
+    if (/\b(book|appointment|afspraak)\b/.test(t) && !pService(t) && !pDay(t) && !pTime(t)) { S.service = S.day = S.time = null; return ask(); }
+    var sv = pService(t), dy = pDay(t), tm = pTime(t), got = false;
+    if (sv) { S.service = sv; got = true; }
+    if (dy) {
+      if (!Cal.hours(dy)) { say(niceDate(dy) + " is a Sunday: we are closed. Pick another day."); S.day = null; S.time = null; return ask(); }
+      if (dy < now.date) { say("That day is in the past."); return ask(); }
+      S.day = dy; got = true;
+    }
+    if (tm) { S.time = tm; got = true; }
+    if (!got) { say("I can only follow simple answers in this demo: a service, a day, a time, a name, yes or no. Use the buttons or try for example \"haircut tomorrow 15:00\"."); return; }
+    if (S.service && S.day && S.time && !S.name) { var r2 = Cal.check(S.day, S.time, S.service, now); if (!r2.ok) return tryBookCheck(r2); }
+    ask();
+  }
+  function tryBookCheck(r) {
+    if (r.error === "slot_taken") say("Sorry, " + S.time + " on " + niceDate(S.day) + " is already taken." + (r.alternatives.length ? " Nearest free times: " + r.alternatives.join(", ") + "." : ""));
+    else say({ in_the_past: "That time has already passed.", closed: "We are closed then. Opening hours are 10:00-20:00, Monday to Saturday, and the service must end before closing.", not_on_slot_grid: "Appointments start on the half hour, for example 14:00 or 14:30." }[r.error] || "I could not book that.");
+    S.time = null; ask();
+  }
+
+  document.getElementById("f").addEventListener("submit", function (e) { e.preventDefault(); handle(inp.value); });
+  document.getElementById("reset").addEventListener("click", init);
+  init();
+})();
+</script>
+</body>
+</html>

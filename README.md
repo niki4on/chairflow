@@ -4,6 +4,9 @@ Small service businesses lose customers because nobody answers messages while th
 ChairFlow answers customers on Telegram in their own language, checks a real calendar, books the slot and
 notifies the owner. It runs on **Nebius Token Factory** (open model with tool calling, OpenAI-compatible API).
 
+## Try it in the browser
+Simplified demo, no AI model: https://niki4on.github.io/portfolio/chairflow-demo/ (source: `demo/index.html`). Fixed rules walk a visitor through service, day, time, name, confirmation, a taken slot and cancellation. It is a JavaScript port of the booking rules in `chairflow/calendar.py`; its free-slot lists and validation results matched the Python code on 210 test cases. The real bot uses GLM-5.4 for free-form conversation.
+
 ## What it does
 - Answers in the customer's language (Dutch, English, Russian and more) with prices and opening hours from `business.json`.
 - Uses tools, so the model never invents times: `list_services`, `check_availability`, `book_appointment`, `cancel_appointment`.
